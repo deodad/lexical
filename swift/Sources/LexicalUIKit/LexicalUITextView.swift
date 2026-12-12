@@ -314,8 +314,10 @@
       do {
         try replayForeignEdits()
         try body()
-        // UIKit can insert a prediction's suffix again while applying the replacement.
-        // A storage edit made outside rendering still belongs to the next input.
+        // Text the text view added while the model's edit was applied (an
+        // accepted prediction's suffix, a second time) is no edit of its
+        // own to replay: the model's text is shown again. An edit it made
+        // outside rendering replays before the next input.
         if !isRendering, foreignEdits.isEmpty, controller.markedRange == nil, !editor.isComposing(),
           textStorage.length > controller.document.length
         {
