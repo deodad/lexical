@@ -2,4 +2,4 @@
 'lexical-swift': patch
 ---
 
-Fixed `LexicalUITextView` dispatching a forward delete instead of Backspace when the iOS software keyboard deleted at the start with `allowsDeleteWhenEmpty` enabled.
+Fixed the iOS software keyboard's delete key at the start of a `LexicalUITextView` deleting forward instead of dispatching Backspace (`deleteContentBackward`), which also made it reach an empty editor with `allowsDeleteWhenEmpty`.

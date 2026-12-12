@@ -1142,6 +1142,8 @@
       let start = NSRange(location: 0, length: 0)
       #expect(!view.textView(view, shouldChangeTextIn: start, replacementText: ""))
       #expect(directions == [true])
+      // Before text too, without the option.
+      view.allowsDeleteWhenEmpty = false
       view.insertText("ab")
       view.selectedRange = start
       #expect(!view.textView(view, shouldChangeTextIn: start, replacementText: ""))
