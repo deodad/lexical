@@ -1206,6 +1206,178 @@
       _ = window
     }
 
+    @Test func inlinePredictiveTextStaysOutOfEditorStateUntilAccepted() throws {
+      let (view, window) = try makeView()
+      #expect(view.becomeFirstResponder())
+      view.insertText("Beautif")
+      let prediction = NSAttributedString(
+        string: "ul", attributes: [.foregroundColor: UIColor.secondaryLabel])
+      view.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+      #expect(view.text == "Beautiful")
+      #expect(view.markedTextRange != nil)
+      let beforeDismiss = try view.editor.read(.latest) { try getRoot().getTextContent() }
+      #expect(beforeDismiss == "Beautif")
+
+      // Dismissing the keyboard strips the unaccepted inline completion.
+      #expect(view.resignFirstResponder())
+      #expect(view.text == "Beautif")
+      #expect(view.markedTextRange == nil)
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "Beautif")
+
+      // Programmatic clear (e.g. Send) drops the inline completion without resurrecting it.
+      #expect(view.becomeFirstResponder())
+      view.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+      #expect(view.markedTextRange != nil)
+      try view.editor.update(discrete: true) {
+        try getRoot().clear().append(createParagraphNode())
+      }
+      #expect(view.text == "")
+      #expect(view.markedTextRange == nil)
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "")
+
+      // unmarkText drops an unaccepted inline completion rather than committing it.
+      view.insertText("Beautif")
+      view.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+      view.unmarkText()
+      #expect(view.text == "Beautif")
+      #expect(view.markedTextRange == nil)
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "Beautif")
+      _ = window
+    }
+
+    @Test func nativeEditingPreservesTextStorageAndDeletesLastCharacterCleanly() throws {
+      let (view, window) = try makeView()
+      #expect(view.becomeFirstResponder())
+      nonisolated(unsafe) var charEdits = 0
+      nonisolated(unsafe) let storage = view.textStorage
+      let token = NotificationCenter.default.addObserver(
+        forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
+      ) { _ in
+        MainActor.assumeIsolated {
+          if storage.editedMask.contains(.editedCharacters) {
+            charEdits += 1
+          }
+        }
+      }
+      defer { NotificationCenter.default.removeObserver(token) }
+
+      #expect(
+        view.textView(
+          view, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "a"))
+      view.insertText("a")
+      #expect(charEdits == 1)
+      #expect(view.text == "a")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "a")
+
+      view.insertText("b")
+      #expect(charEdits == 2)
+      #expect(view.text == "ab")
+
+      // Deleting back to empty (where reconcile marks isFull = true) must not
+      // crash or re-replace already-empty storage.
+      view.deleteBackward()
+      #expect(charEdits == 3)
+      #expect(view.text == "a")
+      view.deleteBackward()
+      #expect(charEdits == 4)
+      #expect(view.text == "")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "")
+      _ = window
+    }
+
+    @Test func nativeEditReconcilesWhenEditorTransformsText() throws {
+      let (view, window) = try makeView()
+      let unregister = try view.editor.registerNodeTransform(TextNode.self) { node in
+        let text = try node.getTextContent()
+        if text.contains("--") {
+          try node.setTextContent(text.replacingOccurrences(of: "--", with: "—"))
+        }
+      }
+      defer { unregister() }
+      #expect(view.becomeFirstResponder())
+      view.insertText("hi ")
+      view.insertText("-")
+      view.insertText("-")
+      #expect(view.text == "hi —")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "hi —")
+
+      // Atomic token deletion: backspacing one character deletes the whole token.
+      try view.editor.update(discrete: true) {
+        let root = try getRoot().clear()
+        let p = try createParagraphNode()
+        let prefix = try createTextNode("hi ")
+        let token = try createTextNode("@sam").setMode("token")
+        try root.append(p.append(prefix, token))
+        _ = try token.selectEnd()
+      }
+      #expect(view.text == "hi @sam")
+      view.deleteBackward()
+      #expect(view.text == "hi ")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "hi ")
+      _ = window
+    }
+
+    @Test func reentrantShouldChangeTextDuringRenderIsRejected() throws {
+      let (view, window) = try makeView()
+      nonisolated(unsafe) var reentrantAllowed: Bool?
+      nonisolated(unsafe) let target = view
+      let token = NotificationCenter.default.addObserver(
+        forName: NSTextStorage.willProcessEditingNotification, object: view.textStorage, queue: nil
+      ) { _ in
+        MainActor.assumeIsolated {
+          if reentrantAllowed == nil {
+            reentrantAllowed = target.textView(
+              target, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "row")
+          }
+        }
+      }
+      defer { NotificationCenter.default.removeObserver(token) }
+      try view.editor.update(discrete: true) {
+        try getRoot().clear().append(createParagraphNode().append(createTextNode("Tomorrow")))
+      }
+      #expect(reentrantAllowed == false)
+      #expect(view.text == "Tomorrow")
+      _ = window
+    }
+
+    @Test func programmaticClearNotifiesInputDelegate() throws {
+      final class SpyInputDelegate: NSObject, UITextInputDelegate {
+        var textWill = 0
+        var textDid = 0
+        var selWill = 0
+        var selDid = 0
+        func selectionWillChange(_ textInput: (any UITextInput)?) { selWill += 1 }
+        func selectionDidChange(_ textInput: (any UITextInput)?) { selDid += 1 }
+        func textWillChange(_ textInput: (any UITextInput)?) { textWill += 1 }
+        func textDidChange(_ textInput: (any UITextInput)?) { textDid += 1 }
+        func conversationContext(
+          _ context: UIConversationContext?, didChange textInput: (any UITextInput)?
+        ) {}
+      }
+      let (view, window) = try makeView()
+      #expect(view.becomeFirstResponder())
+      let spy = SpyInputDelegate()
+      let previous = view.inputDelegate
+      view.inputDelegate = spy
+      defer { view.inputDelegate = previous }
+
+      try view.editor.update(discrete: true) {
+        try getRoot().clear().append(createParagraphNode().append(createTextNode("Hello")))
+      }
+      #expect(spy.textWill >= 1)
+      #expect(spy.textDid >= 1)
+      #expect(spy.selWill >= 1)
+      #expect(spy.selDid >= 1)
+
+      let beforeClear = (spy.textWill, spy.textDid)
+      try view.editor.update(discrete: true) {
+        try getRoot().clear().append(createParagraphNode())
+      }
+      #expect(spy.textWill == beforeClear.0 + 1)
+      #expect(spy.textDid == beforeClear.1 + 1)
+      _ = window
+    }
+
     /// Renders `view` at 2×, returning its color at a point and a
     /// comparison that takes either byte order.
     private func render(

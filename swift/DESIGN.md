@@ -733,15 +733,21 @@ Reversible choices made porting `@lexical/extension` under Q18.
   short after one key. The iOS keyboard types each key as a replacement of
   the selection, which is `insertText` (as Safari reports typing, so
   history merges it), and a lone newline is `insertParagraph` however it
-  arrives. An edit the text view still makes to its own storage (the
-  Korean keyboard merges jamo into a syllable that way) is caught from
-  `NSTextStorage.didProcessEditingNotification` and, before the next input,
-  the model's text is shown again and the edit replays as a replacement,
-  as JS's mutation observer folds DOM edits it did not make back into the
-  model. Text it adds while the model's edit is applied (UIKit can add an
-  accepted prediction's suffix a second time then) is no input: after the
-  input the storage is longer than the rendering, and the model's text is
-  shown again, as the mutation observer removes DOM it didn't make.
+  arrives. Plain single-paragraph edits from the software keyboard (typing, QuickType
+  predictions, autocorrect, QuickPath swipe, and backward deletes) run
+  natively in `UITextView` and sync into the model via the minimal UTF-16
+  diff on `textViewDidChange` / the next input, so UIKit keeps its
+  `TIDocumentState`, Shift state, prediction bar, autocorrect underline and
+  revert bubble, and swipe-word backspace intact. When the model's rendered
+  text matches storage, `apply(_:)` skips `replaceCharacters` and updates
+  attributes only where they differ; when the model transforms the text,
+  only the minimal diff is written back. Unaccepted iOS inline predictive
+  completions (`setAttributedMarkedText` with a zero selection at the start
+  of the marked range) render natively outside the editor state until
+  accepted, and clear on dismiss, selection changes, or programmatic edits.
+  Re-entrant `shouldChangeTextIn` calls while rendering return `false`, and
+  any stray suffix left after an edit is trimmed without re-rendering the
+  whole document.
   `undoManager` on iOS is the editor's history, so Command-Z, shake
   and the three-finger swipe undo through `historyUndo`. Each dispatch is a discrete update followed by
   `drainMicrotasks()`, and the views install a main run loop observer that
