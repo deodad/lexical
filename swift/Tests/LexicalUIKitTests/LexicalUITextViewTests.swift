@@ -1290,6 +1290,74 @@
       _ = window
     }
 
+    @Test func nativeBackspaceDispatchesDeleteCharacterCommandAndHonorsPreventDefault() throws {
+      let (view, window) = try makeView()
+      #expect(view.becomeFirstResponder())
+      view.insertText("ab")
+      #expect(view.text == "ab")
+
+      var directions: [Bool] = []
+      var blockDelete = true
+      let remove = view.editor.registerCommand(
+        DELETE_CHARACTER_COMMAND,
+        { isBackward, _ in
+          directions.append(isBackward)
+          return blockDelete
+        }, COMMAND_PRIORITY_HIGH)
+      defer { remove() }
+
+      // When a DELETE_CHARACTER_COMMAND handler prevents default, the view
+      // restores the model text instead of letting the native delete stick.
+      view.deleteBackward()
+      #expect(directions == [true])
+      #expect(view.text == "ab")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "ab")
+
+      // When allowed through, DELETE_CHARACTER_COMMAND still fires and the
+      // native delete reaches empty cleanly without re-replacing storage.
+      blockDelete = false
+      view.deleteBackward()
+      #expect(directions == [true, true])
+      #expect(view.text == "a")
+      view.deleteBackward()
+      #expect(directions == [true, true, true])
+      #expect(view.text == "")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "")
+      _ = window
+    }
+
+    @Test func nativeEditingReconcilesTransformsAndTokenDeletion() throws {
+      let (view, window) = try makeView()
+      let unregister = try view.editor.registerNodeTransform(TextNode.self) { node in
+        let text = try node.getTextContent()
+        if text.contains("--") {
+          try node.setTextContent(text.replacingOccurrences(of: "--", with: "—"))
+        }
+      }
+      defer { unregister() }
+      #expect(view.becomeFirstResponder())
+      view.insertText("hi ")
+      view.insertText("-")
+      view.insertText("-")
+      #expect(view.text == "hi —")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "hi —")
+
+      // Atomic token deletion: backspacing one character deletes the whole token.
+      try view.editor.update(discrete: true) {
+        let root = try getRoot().clear()
+        let p = try createParagraphNode()
+        let prefix = try createTextNode("hi ")
+        let token = try createTextNode("@sam").setMode("token")
+        try root.append(p.append(prefix, token))
+        _ = try token.selectEnd()
+      }
+      #expect(view.text == "hi @sam")
+      view.deleteBackward()
+      #expect(view.text == "hi ")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "hi ")
+      _ = window
+    }
+
     /// Renders `view` at 2×, returning its color at a point and a
     /// comparison that takes either byte order.
     private func render(

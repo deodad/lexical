@@ -733,12 +733,16 @@ Reversible choices made porting `@lexical/extension` under Q18.
   short after one key. The iOS keyboard types each key as a replacement of
   the selection, which is `insertText` (as Safari reports typing, so
   history merges it), and a lone newline is `insertParagraph` however it
-  arrives. An edit the text view still makes to its own storage (the
-  Korean keyboard merges jamo into a syllable that way) is caught from
-  `NSTextStorage.didProcessEditingNotification` and, before the next input,
-  the model's text is shown again and the edit replays as a replacement,
-  as JS's mutation observer folds DOM edits it did not make back into the
-  model. Text it adds while the model's edit is applied (UIKit can add an
+  arrives. Plain single-paragraph edits from the software keyboard (typing, QuickType
+  predictions, autocorrect, QuickPath swipe, and backward deletes) run
+  natively in `UITextView` and sync into the model via an `O(edit)` UTF-16
+  diff on `textViewDidChange` / the next input — dispatching
+  `deleteContentBackward` (`DELETE_CHARACTER_COMMAND`) for native Backspace
+  and reverting storage if a handler prevents default — so UIKit keeps its
+  `TIDocumentState`, Shift state, prediction bar, autocorrect underline and
+  revert bubble, and atomic QuickPath swipe backspace intact. When the
+  model's rendered text matches storage on the dirty edits, `apply(_:)`
+  skips `replaceCharacters` and updates attributes only where they differ. Text it adds while the model's edit is applied (UIKit can add an
   accepted prediction's suffix a second time then) is no input: after the
   input the storage is longer than the rendering, and the model's text is
   shown again, as the mutation observer removes DOM it didn't make.
