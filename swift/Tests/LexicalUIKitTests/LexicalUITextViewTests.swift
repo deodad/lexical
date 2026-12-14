@@ -1242,6 +1242,13 @@
       #expect(view.text == "Beautif")
       #expect(view.markedTextRange == nil)
       #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "Beautif")
+
+      // Typing over a shown completion types only the key.
+      view.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+      view.insertText("u")
+      view.insertText("l")
+      #expect(view.text == "Beautiful")
+      #expect(try view.editor.read(.latest) { try getRoot().getTextContent() } == "Beautiful")
       _ = window
     }
 

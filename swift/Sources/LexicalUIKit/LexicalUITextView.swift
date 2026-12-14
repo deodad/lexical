@@ -410,17 +410,21 @@
       let doc = controller.document.string as NSString
       let current = textStorage.string as NSString
       let (loc, delLen, insStr): (Int, Int, String)
-      if edits.count == 1,
-        let only = edits.first,
-        only.range.location >= 0,
-        only.range.location + only.range.length <= doc.length,
-        only.range.location + only.text.utf16.count <= current.length,
-        doc.length - only.range.length + only.text.utf16.count == current.length
+      // One edit leaves the text around it as the model has it, so only the
+      // model's text it replaced is compared. That text is found from the
+      // change in length, not the edit's own old range, which also counts
+      // an inline prediction the edit typed over.
+      let replaced = edits.first.map {
+        NSRange(
+          location: $0.range.location,
+          length: $0.text.utf16.count - (current.length - doc.length))
+      }
+      if edits.count == 1, let only = edits.first, let replaced, replaced.length >= 0,
+        replaced.upperBound <= doc.length
       {
-        let oldSlice = doc.substring(with: only.range) as NSString
-        let newSlice = only.text as NSString
-        let (subLoc, subDel, subIns) = Self.minimalDiff(from: oldSlice, to: newSlice)
-        loc = only.range.location + subLoc
+        let (subLoc, subDel, subIns) = Self.minimalDiff(
+          from: doc.substring(with: replaced) as NSString, to: only.text as NSString)
+        loc = replaced.location + subLoc
         delLen = subDel
         insStr = subIns
       } else {
@@ -1354,7 +1358,7 @@
     public func textView(
       _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
     ) -> Bool {
-      if isRendering { return false }
+      if isRendering { return true }
       // While composing, or showing an inline prediction, the keyboard asks
       // with the caret and the key it typed, not the marked text.
       if controller.markedRange != nil || inlinePredictionRange != nil
